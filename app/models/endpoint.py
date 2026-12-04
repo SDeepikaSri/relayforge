@@ -7,6 +7,7 @@ from sqlalchemy import (
     ForeignKey,
     String,
     Text,
+    UniqueConstraint,
     func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -63,4 +64,12 @@ class Endpoint(Base):
 
     deliveries: Mapped[list["Delivery"]] = relationship(
         back_populates="endpoint",
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "organization_id",
+            "id",
+            name="uq_endpoints_org_id",
+        ),
     )
