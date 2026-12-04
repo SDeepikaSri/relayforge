@@ -223,6 +223,7 @@ Key fields:
 
 - id — Primary key.
 - name — Organization name.
+- is_active — Boolean.
 - created_at — Registration timestamp.
 
 ### 4.2 API Keys
@@ -234,6 +235,7 @@ Key fields:
 - id — Primary key.
 - organization_id — Foreign key.
 - key_hash — Hashed API key.
+- key_prefix — Public Identifier.
 - created_at — Creation timestamp.
 - revoked_at — Revocation timestamp.
 
