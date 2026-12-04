@@ -248,6 +248,7 @@ Key fields:
 - id — Primary key.
 - organization_id — Foreign key.
 - url — Destination URL.
+- description — URL description.
 - signing_secret — Protected endpoint signing secret.
 - is_active — Endpoint status.
 - created_at — Registration timestamp.
@@ -275,6 +276,7 @@ Represents an individual delivery job for an event and destination.
 Key fields:
 
 - id — Primary key.
+- organization_id — Foreign key.
 - event_id — Foreign key.
 - endpoint_id — Foreign key.
 - status — Current job state.
