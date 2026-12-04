@@ -38,3 +38,14 @@ class Organization(Base):
     api_keys: Mapped[list["APIKey"]] = relationship(
         back_populates="organization",
     )
+    endpoints: Mapped[list["Endpoint"]] = relationship(
+        back_populates="organization"
+    )
+
+    events: Mapped[list["Event"]] = relationship(
+        back_populates="organization"
+    )
+
+    deliveries: Mapped[list["Delivery"]] = relationship(
+        back_populates="organization"
+    )
