@@ -1,0 +1,141 @@
+
+from uuid import uuid4
+
+from app.models.event import Event
+from app.models.organization import Organization
+from app.models.api_key import APIKey
+from app.services.organization_service import (
+    generate_api_key,
+    hash_api_key,
+    get_key_prefix,
+)
+
+
+def create_test_organization(db_session):
+    organization = Organization(
+        name=f"Test Org {uuid4().hex[:8]}",
+        is_active=True,
+    )
+    db_session.add(organization)
+    db_session.flush()
+
+    raw_key = generate_api_key()
+
+    api_key = APIKey(
+        organization_id=organization.id,
+        key_hash=hash_api_key(raw_key),
+        key_prefix=get_key_prefix(raw_key),
+    )
+    db_session.add(api_key)
+    db_session.flush()
+
+    return organization, raw_key
+
+
+def test_successful_event_ingestion(client, db_session):
+    organization, raw_key = create_test_organization(db_session)
+
+    payload = {
+        "order_id": "ORD-1024",
+        "amount": 2499,
+    }
+
+    response = client.post(
+        "/api/v1/events",
+        headers={"Authorization": f"Bearer {raw_key}"},
+        json={
+            "event_type": "order.created",
+            "payload": payload,
+        },
+    )
+
+    assert response.status_code == 201
+
+    data = response.json()
+
+    assert data["event_type"] == "order.created"
+    assert data["payload"] == payload
+    assert data["id"] is not None
+
+    event = db_session.query(Event).filter_by(
+        id=data["id"]
+    ).one()
+
+    assert event.organization_id == organization.id
+
+
+def test_event_ingestion_without_api_key(client):
+    response = client.post(
+        "/api/v1/events",
+        json={
+            "event_type": "order.created",
+            "payload": {"order_id": "ORD-1024"},
+        },
+    )
+
+    assert response.status_code == 401
+
+
+def test_event_ingestion_with_invalid_api_key(client):
+    response = client.post(
+        "/api/v1/events",
+        headers={"Authorization": "Bearer invalid_key"},
+        json={
+            "event_type": "order.created",
+            "payload": {"order_id": "ORD-1024"},
+        },
+    )
+
+    assert response.status_code == 401
+
+
+
+def test_event_ingestion_with_missing_event_type(client, db_session):
+    _, raw_key = create_test_organization(db_session)
+
+    response = client.post(
+        "/api/v1/events",
+        headers={"Authorization": f"Bearer {raw_key}"},
+        json={"payload": {"order_id": "ORD-1024"}},
+    )
+
+    assert response.status_code == 422
+
+
+
+def test_event_ingestion_with_invalid_payload_type(client, db_session):
+    _, raw_key = create_test_organization(db_session)
+
+    response = client.post(
+        "/api/v1/events",
+        headers={"Authorization": f"Bearer {raw_key}"},
+        json={
+            "event_type": "order.created",
+            "payload": ["invalid", "payload"],
+        },
+    )
+
+    assert response.status_code == 422
+
+
+def test_event_belongs_to_authenticated_organization(client, db_session):
+    organization_a, key_a = create_test_organization(db_session)
+    organization_b, _ = create_test_organization(db_session)
+
+    response = client.post(
+        "/api/v1/events",
+        headers={"Authorization": f"Bearer {key_a}"},
+        json={
+            "event_type": "payment.completed",
+            "payload": {"payment_id": "PAY-100"},
+        },
+    )
+
+    assert response.status_code == 201
+
+    event = db_session.query(Event).filter_by(
+        id=response.json()["id"]
+    ).one()
+
+    assert event.organization_id == organization_a.id
+    assert event.organization_id != organization_b.id
