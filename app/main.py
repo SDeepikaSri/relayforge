@@ -1,6 +1,7 @@
 from fastapi import FastAPI
 
 from app.api.organizations import router as organizations_router
+from app.api.events import router as events_router
 
 app = FastAPI(
     title="RelayForge",
@@ -9,6 +10,7 @@ app = FastAPI(
 )
 
 app.include_router(organizations_router)
+app.include_router(events_router)
 
 
 @app.get("/health")
