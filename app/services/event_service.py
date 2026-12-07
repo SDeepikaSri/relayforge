@@ -2,6 +2,7 @@
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.models.event import Event
@@ -20,45 +21,60 @@ def create_event(
     payload: dict[str, Any],
     idempotency_key: str,
 ) -> tuple[Event, bool]:
+    request_hash = generate_request_hash(
+        event_type=event_type,
+        payload=payload,
+    )
+
     try:
-        request_hash = generate_request_hash(
-            event_type=event_type,
-            payload=payload,
+        statement = (
+            insert(Event)
+            .values(
+                organization_id=organization.id,
+                event_type=event_type,
+                payload=payload,
+                idempotency_key=idempotency_key,
+                request_hash=request_hash,
+            )
+            .on_conflict_do_nothing(
+                constraint="uq_events_org_idempotency",
+            )
+            .returning(Event.id)
         )
 
-        # Check whether this organization has already used this key.
-        statement = select(Event).where(
+        inserted_id = db.execute(statement).scalar_one_or_none()
+
+        if inserted_id is not None:
+            db.commit()
+
+            event = db.get(Event, inserted_id)
+            return event, True
+
+        # Another request already inserted this organization/key pair.
+        existing_statement = select(Event).where(
             Event.organization_id == organization.id,
             Event.idempotency_key == idempotency_key,
         )
 
-        existing_event = db.execute(statement).scalar_one_or_none()
+        existing_event = db.execute(
+            existing_statement
+        ).scalar_one_or_none()
 
-        if existing_event is not None:
-            if existing_event.request_hash != request_hash:
-                raise IdempotencyConflictError(
-                    "Idempotency key was already used with a different request."
-                )
+        if existing_event is None:
+            raise RuntimeError(
+                "Conflicting event was not found after insert conflict."
+            )
 
-            # Same key and same request: return the existing event.
-            return existing_event, False
+        if existing_event.request_hash != request_hash:
+            raise IdempotencyConflictError(
+                "Idempotency key was already used with a different request."
+            )
 
-        # No existing event: create a new one.
-        event = Event(
-            organization_id=organization.id,
-            event_type=event_type,
-            payload=payload,
-            idempotency_key=idempotency_key,
-            request_hash=request_hash,
-        )
-
-        db.add(event)
         db.commit()
-        db.refresh(event)
-
-        return event, True
+        return existing_event, False
 
     except IdempotencyConflictError:
+        db.rollback()
         raise
 
     except Exception:
