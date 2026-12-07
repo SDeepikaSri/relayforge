@@ -172,3 +172,119 @@ def test_event_belongs_to_authenticated_organization(client, db_session):
 
     assert event.organization_id == organization_a.id
     assert event.organization_id != organization_b.id
+
+
+def test_duplicate_event_returns_existing_event(client, db_session):
+    _, raw_key = create_test_organization(db_session)
+
+    headers = {
+        "Authorization": f"Bearer {raw_key}",
+        "Idempotency-Key": "duplicate-order-1024",
+    }
+
+    payload = {
+        "event_type": "order.created",
+        "payload": {"order_id": "ORD-1024", "amount": 2499},
+    }
+
+    first_response = client.post(
+        "/api/v1/events",
+        headers=headers,
+        json=payload,
+    )
+
+    second_response = client.post(
+        "/api/v1/events",
+        headers=headers,
+        json=payload,
+    )
+
+    assert first_response.status_code == 201
+    assert second_response.status_code == 200
+
+    assert first_response.json()["id"] == second_response.json()["id"]
+
+    event_count = db_session.query(Event).filter_by(
+        idempotency_key="duplicate-order-1024"
+    ).count()
+
+    assert event_count == 1
+
+
+def test_same_idempotency_key_with_different_payload_returns_409(
+    client,
+    db_session,
+):
+    _, raw_key = create_test_organization(db_session)
+
+    headers = {
+        "Authorization": f"Bearer {raw_key}",
+        "Idempotency-Key": "conflicting-order-1024",
+    }
+
+    first_response = client.post(
+        "/api/v1/events",
+        headers=headers,
+        json={
+            "event_type": "order.created",
+            "payload": {"order_id": "ORD-1024", "amount": 2499},
+        },
+    )
+
+    second_response = client.post(
+        "/api/v1/events",
+        headers=headers,
+        json={
+            "event_type": "order.created",
+            "payload": {"order_id": "ORD-1024", "amount": 3999},
+        },
+    )
+
+    assert first_response.status_code == 201
+    assert second_response.status_code == 409
+
+
+def test_same_idempotency_key_is_independent_across_organizations(
+    client,
+    db_session,
+):
+    organization_a, key_a = create_test_organization(db_session)
+    organization_b, key_b = create_test_organization(db_session)
+
+    payload = {
+        "event_type": "order.created",
+        "payload": {"order_id": "ORD-1024"},
+    }
+
+    response_a = client.post(
+        "/api/v1/events",
+        headers={
+            "Authorization": f"Bearer {key_a}",
+            "Idempotency-Key": "shared-order-key",
+        },
+        json=payload,
+    )
+
+    response_b = client.post(
+        "/api/v1/events",
+        headers={
+            "Authorization": f"Bearer {key_b}",
+            "Idempotency-Key": "shared-order-key",
+        },
+        json=payload,
+    )
+
+    assert response_a.status_code == 201
+    assert response_b.status_code == 201
+    assert response_a.json()["id"] != response_b.json()["id"]
+
+    event_a = db_session.query(Event).filter_by(
+        id=response_a.json()["id"]
+    ).one()
+
+    event_b = db_session.query(Event).filter_by(
+        id=response_b.json()["id"]
+    ).one()
+
+    assert event_a.organization_id == organization_a.id
+    assert event_b.organization_id == organization_b.id
