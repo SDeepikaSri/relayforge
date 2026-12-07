@@ -42,7 +42,10 @@ def test_successful_event_ingestion(client, db_session):
 
     response = client.post(
         "/api/v1/events",
-        headers={"Authorization": f"Bearer {raw_key}"},
+        headers={
+            "Authorization": f"Bearer {raw_key}",
+            "Idempotency-Key": "test-order-1024",
+        },
         json={
             "event_type": "order.created",
             "payload": payload,
@@ -62,11 +65,14 @@ def test_successful_event_ingestion(client, db_session):
     ).one()
 
     assert event.organization_id == organization.id
+    assert event.idempotency_key == "test-order-1024"
+    assert len(event.request_hash) == 64
 
 
 def test_event_ingestion_without_api_key(client):
     response = client.post(
         "/api/v1/events",
+        headers={"Idempotency-Key": "test-order-unauthorized"},
         json={
             "event_type": "order.created",
             "payload": {"order_id": "ORD-1024"},
@@ -79,7 +85,10 @@ def test_event_ingestion_without_api_key(client):
 def test_event_ingestion_with_invalid_api_key(client):
     response = client.post(
         "/api/v1/events",
-        headers={"Authorization": "Bearer invalid_key"},
+        headers={
+            "Authorization": "Bearer invalid_key",
+            "Idempotency-Key": "test-order-invalid",
+        },
         json={
             "event_type": "order.created",
             "payload": {"order_id": "ORD-1024"},
@@ -89,18 +98,36 @@ def test_event_ingestion_with_invalid_api_key(client):
     assert response.status_code == 401
 
 
+def test_event_ingestion_without_idempotency_key(client, db_session):
+    _, raw_key = create_test_organization(db_session)
+
+    response = client.post(
+        "/api/v1/events",
+        headers={"Authorization": f"Bearer {raw_key}"},
+        json={
+            "event_type": "order.created",
+            "payload": {"order_id": "ORD-1024"},
+        },
+    )
+
+    assert response.status_code == 422
+
 
 def test_event_ingestion_with_missing_event_type(client, db_session):
     _, raw_key = create_test_organization(db_session)
 
     response = client.post(
         "/api/v1/events",
-        headers={"Authorization": f"Bearer {raw_key}"},
-        json={"payload": {"order_id": "ORD-1024"}},
+        headers={
+            "Authorization": f"Bearer {raw_key}",
+            "Idempotency-Key": "test-missing-event-type",
+        },
+        json={
+            "payload": {"order_id": "ORD-1024"},
+        },
     )
 
     assert response.status_code == 422
-
 
 
 def test_event_ingestion_with_invalid_payload_type(client, db_session):
@@ -108,7 +135,10 @@ def test_event_ingestion_with_invalid_payload_type(client, db_session):
 
     response = client.post(
         "/api/v1/events",
-        headers={"Authorization": f"Bearer {raw_key}"},
+        headers={
+            "Authorization": f"Bearer {raw_key}",
+            "Idempotency-Key": "test-invalid-payload",
+        },
         json={
             "event_type": "order.created",
             "payload": ["invalid", "payload"],
@@ -124,7 +154,10 @@ def test_event_belongs_to_authenticated_organization(client, db_session):
 
     response = client.post(
         "/api/v1/events",
-        headers={"Authorization": f"Bearer {key_a}"},
+        headers={
+            "Authorization": f"Bearer {key_a}",
+            "Idempotency-Key": "test-tenant-isolation",
+        },
         json={
             "event_type": "payment.completed",
             "payload": {"payment_id": "PAY-100"},

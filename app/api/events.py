@@ -1,5 +1,7 @@
 
-from fastapi import APIRouter, Depends, status
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Header, status
 from sqlalchemy.orm import Session
 
 from app.core.dependencies import get_db
@@ -22,6 +24,14 @@ router = APIRouter(
 )
 def ingest_event(
     request: EventCreate,
+    idempotency_key: Annotated[
+        str,
+        Header(
+            alias="Idempotency-Key",
+            min_length=1,
+            max_length=255,
+        ),
+    ],
     db: Session = Depends(get_db),
     organization: Organization = Depends(get_current_organization),
 ):
@@ -30,6 +40,7 @@ def ingest_event(
         organization=organization,
         event_type=request.event_type,
         payload=request.payload,
+        idempotency_key=idempotency_key,
     )
 
     return event
