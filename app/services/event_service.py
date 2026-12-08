@@ -1,6 +1,6 @@
 
 from typing import Any
-
+from app.queue.states import DeliveryStatus
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
@@ -96,7 +96,7 @@ def create_event(
                 organization_id=organization.id,
                 event_id=event.id,
                 endpoint_id=endpoint.id,
-                status="PENDING",
+                status=DeliveryStatus.PENDING,
                 attempts=0,
             )
             for endpoint in endpoints
