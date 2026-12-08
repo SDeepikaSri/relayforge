@@ -1,15 +1,14 @@
 
 from typing import Any
-from app.queue.states import DeliveryStatus
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
+from app.queue.producer import enqueue_event_deliveries
 
-from app.models.delivery import Delivery
-from app.models.endpoint import Endpoint
 from app.models.event import Event
 from app.models.organization import Organization
 from app.services.idempotency import generate_request_hash
+
 
 
 class IdempotencyConflictError(Exception):
@@ -81,28 +80,11 @@ def create_event(
             raise RuntimeError("Newly inserted event could not be retrieved.")
 
         # 4. Find all active endpoints belonging to this organization.
-        endpoint_statement = select(Endpoint).where(
-            Endpoint.organization_id == organization.id,
-            Endpoint.is_active.is_(True),
+        enqueue_event_deliveries(
+            db=db,
+            event=event,
+            organization=organization,
         )
-
-        endpoints = db.execute(
-            endpoint_statement
-        ).scalars().all()
-
-        # 5. Create one delivery record per active endpoint.
-        deliveries = [
-            Delivery(
-                organization_id=organization.id,
-                event_id=event.id,
-                endpoint_id=endpoint.id,
-                status=DeliveryStatus.PENDING,
-                attempts=0,
-            )
-            for endpoint in endpoints
-        ]
-
-        db.add_all(deliveries)
 
         # 6. Commit event and all delivery records together.
         db.commit()
