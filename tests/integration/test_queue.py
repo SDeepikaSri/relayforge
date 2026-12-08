@@ -157,3 +157,32 @@ def test_claim_rejects_invalid_lease_duration(db_session):
             worker_id="worker-1",
             lease_duration_seconds=0,
         )
+
+def test_claimed_delivery_is_not_claimed_by_another_worker(
+    db_session,
+):
+    delivery = create_test_delivery(db_session)
+
+    # Worker A claims the delivery.
+    worker_a_jobs = claim_pending_deliveries(
+        db=db_session,
+        worker_id="worker-A",
+        batch_size=1,
+    )
+
+    assert len(worker_a_jobs) == 1
+    assert worker_a_jobs[0].id == delivery.id
+
+    # Worker B attempts to claim another job.
+    worker_b_jobs = claim_pending_deliveries(
+        db=db_session,
+        worker_id="worker-B",
+        batch_size=1,
+    )
+
+    assert len(worker_b_jobs) == 0
+
+    db_session.refresh(delivery)
+
+    assert delivery.status == DeliveryStatus.PROCESSING
+    assert delivery.locked_by == "worker-A"
