@@ -64,6 +64,13 @@ class Endpoint(Base):
 
     deliveries: Mapped[list["Delivery"]] = relationship(
         back_populates="endpoint",
+        primaryjoin=(
+            "and_("
+            "Endpoint.id == foreign(Delivery.endpoint_id), "
+            "Endpoint.organization_id == Delivery.organization_id"
+            ")"
+        ),
+        foreign_keys="[Delivery.endpoint_id]",
     )
 
     __table_args__ = (

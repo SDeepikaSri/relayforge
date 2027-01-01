@@ -123,16 +123,29 @@ class Delivery(Base):
 
     organization: Mapped["Organization"] = relationship(
         back_populates="deliveries",
+        foreign_keys="[Delivery.organization_id]",
     )
 
     event: Mapped["Event"] = relationship(
         back_populates="deliveries",
-        foreign_keys="[Delivery.organization_id, Delivery.event_id]",
+        primaryjoin=(
+            "and_("
+            "Event.id == foreign(Delivery.event_id), "
+            "Event.organization_id == Delivery.organization_id"
+            ")"
+        ),
+        foreign_keys="[Delivery.event_id]",
     )
 
     endpoint: Mapped["Endpoint"] = relationship(
         back_populates="deliveries",
-        foreign_keys="[Delivery.organization_id, Delivery.endpoint_id]",
+        primaryjoin=(
+            "and_("
+            "Endpoint.id == foreign(Delivery.endpoint_id), "
+            "Endpoint.organization_id == Delivery.organization_id"
+            ")"
+        ),
+        foreign_keys="[Delivery.endpoint_id]",
     )
 
     delivery_attempts: Mapped[list["DeliveryAttempt"]] = relationship(

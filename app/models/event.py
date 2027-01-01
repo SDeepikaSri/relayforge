@@ -79,4 +79,11 @@ class Event(Base):
 
     deliveries: Mapped[list["Delivery"]] = relationship(
         back_populates="event",
+        primaryjoin=(
+            "and_("
+            "Event.id == foreign(Delivery.event_id), "
+            "Event.organization_id == Delivery.organization_id"
+            ")"
+        ),
+        foreign_keys="[Delivery.event_id]",
     )
