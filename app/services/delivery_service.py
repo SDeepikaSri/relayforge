@@ -1,8 +1,8 @@
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.core.database import SessionLocal
 from app.models.delivery import Delivery
@@ -10,14 +10,19 @@ from app.models.delivery_attempt import DeliveryAttempt
 from app.models.endpoint import Endpoint
 from app.models.event import Event
 from app.queue.states import DeliveryStatus
+from app.services.retry_policy import (
+    calculate_retry_delay,
+    should_retry,
+)
 
 
 def process_delivery(delivery: Delivery) -> None:
     """
     Process one previously claimed delivery.
 
-    Persist the attempt before making the HTTP request.
-    Never hold a database transaction open during HTTP.
+    1. Persist the attempt before making the HTTP request.
+    2. Perform HTTP outside the database transaction.
+    3. Persist the result and schedule a retry if appropriate.
     """
 
     # Phase 1: Load data and persist the attempt.
@@ -57,8 +62,6 @@ def process_delivery(delivery: Delivery) -> None:
 
         stored_delivery.attempts = attempt_number
         db.add(attempt)
-
-        # Save everything before the network request.
         db.commit()
 
         attempt_id = attempt.id
@@ -92,12 +95,14 @@ def process_delivery(delivery: Delivery) -> None:
         response_excerpt = response.text[:1000]
 
         if not 200 <= response.status_code < 300:
-            error_message = f"Webhook returned HTTP {response.status_code}"
+            error_message = (
+                f"Webhook returned HTTP {response.status_code}"
+            )
 
     except httpx.RequestError as exc:
         error_message = str(exc)[:1000]
 
-    # Phase 3: Persist the HTTP result.
+    # Phase 3: Persist the HTTP result and schedule retry if needed.
     with SessionLocal() as db:
         stored_delivery = db.execute(
             select(Delivery)
@@ -119,7 +124,27 @@ def process_delivery(delivery: Delivery) -> None:
         if error_message is None:
             stored_delivery.status = DeliveryStatus.SUCCEEDED
 
-        # Failed deliveries remain PROCESSING for now.
-        # Lease recovery and retry scheduling come later.
+        else:
+            network_error = response_status is None
+
+            retryable = should_retry(
+                response_status=response_status,
+                network_error=network_error,
+            )
+
+            if retryable:
+                retry_delay = calculate_retry_delay(
+                    failed_attempt_number=attempt_number,
+                )
+
+                stored_delivery.status = DeliveryStatus.PENDING
+
+                # Use PostgreSQL's clock for scheduling.
+                stored_delivery.next_attempt_at = (
+                    func.now() + timedelta(seconds=retry_delay)
+                )
+
+            else:
+                stored_delivery.status = DeliveryStatus.DEAD
 
         db.commit()

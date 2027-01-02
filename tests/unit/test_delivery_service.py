@@ -8,24 +8,6 @@ from app.queue.states import DeliveryStatus
 from app.services.delivery_service import process_delivery
 
 
-def create_mock_delivery_session(delivery, event, endpoint, attempt):
-    db = MagicMock()
-
-    # Ensure `with SessionLocal() as db` returns this same mock.
-    db.__enter__.return_value = db
-    db.__exit__.return_value = False
-
-    db.execute.side_effect = [
-        MagicMock(scalar_one_or_none=MagicMock(return_value=delivery)),
-        MagicMock(scalar_one=MagicMock(return_value=event)),
-        MagicMock(scalar_one=MagicMock(return_value=endpoint)),
-        MagicMock(scalar_one=MagicMock(return_value=delivery)),
-        MagicMock(scalar_one=MagicMock(return_value=attempt)),
-    ]
-
-    return db
-
-
 def create_test_objects():
     delivery = SimpleNamespace(
         id="delivery-123",
@@ -34,6 +16,7 @@ def create_test_objects():
         organization_id="org-123",
         status=DeliveryStatus.PROCESSING,
         attempts=0,
+        next_attempt_at=None,
     )
 
     event = SimpleNamespace(
@@ -55,6 +38,24 @@ def create_test_objects():
     )
 
     return delivery, event, endpoint, attempt
+
+
+def create_mock_delivery_session(delivery, event, endpoint, attempt):
+    db = MagicMock()
+
+    # Make `with SessionLocal() as db` return this same mock.
+    db.__enter__.return_value = db
+    db.__exit__.return_value = False
+
+    db.execute.side_effect = [
+        MagicMock(scalar_one_or_none=MagicMock(return_value=delivery)),
+        MagicMock(scalar_one=MagicMock(return_value=event)),
+        MagicMock(scalar_one=MagicMock(return_value=endpoint)),
+        MagicMock(scalar_one=MagicMock(return_value=delivery)),
+        MagicMock(scalar_one=MagicMock(return_value=attempt)),
+    ]
+
+    return db
 
 
 def test_process_delivery_successful_response():
@@ -135,9 +136,9 @@ def test_process_delivery_http_error():
 
     assert delivery.attempts == 1
 
-    # Retry handling is not implemented yet.
-    # Failed deliveries therefore remain PROCESSING.
-    assert delivery.status == DeliveryStatus.PROCESSING
+    # HTTP 500 is retryable.
+    assert delivery.status == DeliveryStatus.PENDING
+    assert delivery.next_attempt_at is not None
 
     assert attempt.response_status == 500
     assert attempt.response_body_excerpt == "Internal Server Error"
@@ -177,7 +178,10 @@ def test_process_delivery_network_error():
         process_delivery(delivery)
 
     assert delivery.attempts == 1
-    assert delivery.status == DeliveryStatus.PROCESSING
+
+    # Network failures are retryable.
+    assert delivery.status == DeliveryStatus.PENDING
+    assert delivery.next_attempt_at is not None
 
     assert attempt.response_status is None
     assert "Connection refused" in attempt.error_message
@@ -213,6 +217,5 @@ def test_process_delivery_ignores_non_processing_delivery():
     assert delivery.attempts == 0
     assert delivery.status == DeliveryStatus.SUCCEEDED
 
-    # No database writes or HTTP requests should happen.
     db.commit.assert_not_called()
     client_class.assert_not_called()
